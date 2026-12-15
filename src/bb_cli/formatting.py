@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json as _json
+import yaml
 from typing import Any, Sequence
 
 import click
@@ -55,4 +56,6 @@ def output_single(
 
     for label, path in fields:
         val = extract(data, path)
+        if isinstance(val, list) or isinstance(val, dict):
+            val = '\n'+yaml.dump(val)
         console.print(f"[bold]{label}:[/bold] {val or ''}")

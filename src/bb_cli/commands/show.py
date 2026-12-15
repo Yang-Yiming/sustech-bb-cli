@@ -4,7 +4,7 @@ from bb_cli.auth import ensure_authenticated
 from bb_cli.client import BBClient
 from bb_cli.context import load_context, require_course, resolve_ref
 from bb_cli.formatting import output_single, output_table
-
+from .contents import CONTENT_TYPE_WITH_ATTACHMENT
 
 @click.command("show")
 @click.argument("target")
@@ -97,16 +97,31 @@ def _show_item(target: str, json_flag: bool):
     client = BBClient(cookies)
 
     content = client.get(f"/courses/{course_id}/contents/{content_id}")
+    content_type = content['contentHandler']['id']
+    display_fields_map = [
+        ("Title", "title"),
+        ("Type", "contentHandler.id"),
+        ("Description", "description"),
+        ("Available", "availability.available"),
+        ("Created", "created"),
+        ("Modified", "modified"),
+    ]
+    if content_type in CONTENT_TYPE_WITH_ATTACHMENT:
+        try:
+            attachments = client.get_paginated(
+                f"/courses/{course_id}/contents/{content_id}/attachments"
+            )
+            content['attachments'] = [
+                {'id': att["id"], 'name': att.get("fileName", "unknown")}
+                for att in attachments
+            ]
+        except click.ClickException:
+            ...
+        if attachments:
+            display_fields_map.append(('Attachments', 'attachments'))
 
     output_single(
         content,
-        [
-            ("Title", "title"),
-            ("Type", "contentHandler.id"),
-            ("Description", "description"),
-            ("Available", "availability.available"),
-            ("Created", "created"),
-            ("Modified", "modified"),
-        ],
+        display_fields_map,
         json_flag=json_flag,
     )

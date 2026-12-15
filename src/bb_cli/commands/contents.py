@@ -17,6 +17,8 @@ CONTENT_TYPE_NAMES = {
     "resource/x-bb-toollink": "Tool Link",
 }
 
+CONTENT_TYPE_WITH_ATTACHMENT = ["resource/x-bb-document", "resource/x-bb-assignment"]
+
 
 def _friendly_type(item: dict) -> str:
     raw = extract(item, "contentHandler.id") or ""

@@ -17,9 +17,10 @@ def _sanitize_filename(name: str) -> str:
 @click.command()
 @click.argument("target")
 @click.argument("course_id", default=None, required=False)
+@click.option("--att-id", default=None, help="Id of specific attachment to download")
 @click.option("-o", "--output-dir", default=".", help="Directory to save files to.")
 @click.pass_context
-def download(ctx, target, course_id, output_dir):
+def download(ctx, target, course_id, att_id, output_dir):
     """Download attachments for a content item.
 
     TARGET can be a row number from the last 'bb ls', a name, or a Blackboard content ID.
@@ -53,6 +54,8 @@ def download(ctx, target, course_id, output_dir):
         attachments = client.get_paginated(
             f"/courses/{course_id}/contents/{content_id}/attachments"
         )
+        if att_id is not None:
+            attachments = [att for att in attachments if att['id'] == att_id]
     except click.ClickException:
         click.echo(f"No attachments found for '{title}'.")
         return
