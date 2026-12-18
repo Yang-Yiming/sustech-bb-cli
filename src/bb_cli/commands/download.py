@@ -105,8 +105,8 @@ def download(ctx, target, course_id, att_id, output_dir):
     else:
         nav_ctx = load_context()
 
-    # Try to resolve target via cached last_ls
-    content_id = _resolve_target(target, nav_ctx)
+    # Resolve target via cached last_ls only when it belongs to this course
+    content_id = _resolve_target(target, nav_ctx, course_id)
 
     # Get content item details
     content = client.get(f"/courses/{course_id}/contents/{content_id}")
@@ -165,19 +165,36 @@ def download(ctx, target, course_id, att_id, output_dir):
     click.echo(f"Downloaded {downloaded} file(s) to {dest_dir.resolve()}")
 
 
-def _resolve_target(target: str, nav_ctx: dict) -> str:
-    """Resolve a target reference to a content ID."""
+def _resolve_target(target: str, nav_ctx: dict, course_id: str) -> str:
+    """Resolve a target reference to a content ID.
+
+    The cached ``last_ls`` listing is only valid for the active course.  When
+    an explicit COURSE_ID differs from the cached course, row numbers and
+    names must not be resolved against the stale listing; explicit content
+    IDs still work directly.
+    """
     cached = nav_ctx.get("last_ls", [])
-    if cached:
+    same_course = nav_ctx.get("course_id") == course_id
+    if cached and same_course:
         try:
             resolved = resolve_ref(target, cached)
             return resolved["id"]
         except click.ClickException:
             pass
 
-    # If it looks like a BB ID (starts with _ and ends with _1), use directly
+    # If it looks like a BB ID (starts with _ and has another _), use directly
     if target.startswith("_") and "_" in target[1:]:
         return target
+
+    if not same_course:
+        active = nav_ctx.get("course_id")
+        detail = f" (active course is {active})" if active else ""
+        source = "from the cached listing" if cached else f"for course {course_id}"
+        raise click.ClickException(
+            f"Cannot resolve '{target}' {source}{detail}. "
+            f"Run 'bb cd {course_id}' then 'bb ls' first to use a row number or name, "
+            "or pass an explicit content ID."
+        )
 
     raise click.ClickException(
         f"Cannot resolve '{target}'. Run 'bb ls' first, then use a row number or name."

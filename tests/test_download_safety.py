@@ -199,13 +199,32 @@ class FilenamePlanningTests(unittest.TestCase):
 class DownloadCommandTests(unittest.TestCase):
     """End-to-end `bb download` behaviour against a mocked Blackboard API."""
 
-    def _run(self, out_dir: Path, attachments, files, extra_args=()):
+    def _run(
+        self,
+        out_dir: Path,
+        attachments,
+        files,
+        extra_args=(),
+        *,
+        target="_doc_1",
+        course_id="course_1",
+        content_id="_doc_1",
+        context=None,
+        requests=None,
+    ):
+        ctx = context if context is not None else {
+            "course_id": course_id,
+            "last_ls": [],
+        }
+        prefix = f"/learn/api/public/v1/courses/{course_id}/contents/{content_id}"
+
         def handler(request: httpx.Request) -> httpx.Response:
             path = request.url.path
-            prefix = "/learn/api/public/v1/courses/course_1/contents/_doc_1"
+            if requests is not None:
+                requests.append(path)
             if path == prefix:
                 return httpx.Response(
-                    200, json={"id": "_doc_1", "title": "Week 1"}
+                    200, json={"id": content_id, "title": "Week 1"}
                 )
             if path == f"{prefix}/attachments":
                 return httpx.Response(
@@ -223,10 +242,14 @@ class DownloadCommandTests(unittest.TestCase):
         with mock.patch(
             "bb_cli.commands.download.ensure_authenticated",
             return_value=[{"name": "sess", "value": "x", "domain": "bb.test"}],
-        ), mock.patch("bb_cli.commands.download.BBClient", return_value=client):
+        ), mock.patch(
+            "bb_cli.commands.download.BBClient", return_value=client
+        ), mock.patch(
+            "bb_cli.commands.download.load_context", return_value=ctx
+        ):
             return CliRunner().invoke(
                 download,
-                ["_doc_1", "course_1", "-o", str(out_dir), *extra_args],
+                [target, course_id, "-o", str(out_dir), *extra_args],
             )
 
     def test_sanitized_collisions_both_saved_with_extension(self):
@@ -400,6 +423,156 @@ class DownloadCommandTests(unittest.TestCase):
             self.assertEqual(result.exit_code, 0, result.output)
             self.assertIn("No attachments found", result.output)
             self.assertFalse(out.exists())
+
+    def test_explicit_other_course_row_number_does_not_use_stale_last_ls(self):
+        # Regression: cached last_ls belongs to course_1, explicit COURSE_ID
+        # is course_2 -> row "1" must NOT resolve to course_1's cached item.
+        attachments = [{"id": "att_2", "fileName": "slides.pdf"}]
+        files = {"att_2": b"COURSE-TWO"}
+        context = {
+            "course_id": "course_1",
+            "last_ls": [{"id": "_doc_1", "title": "Week 1", "type": ""}],
+        }
+        requests: list[str] = []
+        with tempfile.TemporaryDirectory() as td:
+            out = Path(td) / "out"
+            result = self._run(
+                out,
+                attachments,
+                files,
+                target="1",
+                course_id="course_2",
+                content_id="_doc_2",
+                context=context,
+                requests=requests,
+            )
+            self.assertNotEqual(result.exit_code, 0)
+            self.assertIn("bb cd course_2", result.output)
+            self.assertIn("bb ls", result.output)
+            self.assertIn("explicit content ID", result.output)
+            self.assertEqual(requests, [])
+            self.assertFalse(out.exists())
+
+    def test_explicit_other_course_name_does_not_use_stale_last_ls(self):
+        attachments = [{"id": "att_2", "fileName": "slides.pdf"}]
+        files = {"att_2": b"COURSE-TWO"}
+        context = {
+            "course_id": "course_1",
+            "last_ls": [{"id": "_doc_1", "title": "Week 1", "type": ""}],
+        }
+        requests: list[str] = []
+        with tempfile.TemporaryDirectory() as td:
+            out = Path(td) / "out"
+            result = self._run(
+                out,
+                attachments,
+                files,
+                target="Week 1",
+                course_id="course_2",
+                content_id="_doc_2",
+                context=context,
+                requests=requests,
+            )
+            self.assertNotEqual(result.exit_code, 0)
+            self.assertIn("bb cd course_2", result.output)
+            self.assertIn("bb ls", result.output)
+            self.assertEqual(requests, [])
+            self.assertFalse(out.exists())
+
+    def test_explicit_other_course_without_cache_prompts_cd_then_ls(self):
+        attachments = [{"id": "att_2", "fileName": "slides.pdf"}]
+        files = {"att_2": b"COURSE-TWO"}
+        context = {"course_id": "course_1", "last_ls": []}
+        requests: list[str] = []
+        with tempfile.TemporaryDirectory() as td:
+            out = Path(td) / "out"
+            result = self._run(
+                out,
+                attachments,
+                files,
+                target="1",
+                course_id="course_2",
+                content_id="_doc_2",
+                context=context,
+                requests=requests,
+            )
+            self.assertNotEqual(result.exit_code, 0)
+            self.assertIn("bb cd course_2", result.output)
+            self.assertIn("bb ls", result.output)
+            self.assertEqual(requests, [])
+            self.assertFalse(out.exists())
+
+    def test_explicit_content_id_still_works_for_other_course(self):
+        attachments = [{"id": "att_2", "fileName": "slides.pdf"}]
+        files = {"att_2": b"COURSE-TWO"}
+        context = {
+            "course_id": "course_1",
+            "last_ls": [{"id": "_doc_1", "title": "Week 1", "type": ""}],
+        }
+        requests: list[str] = []
+        with tempfile.TemporaryDirectory() as td:
+            out = Path(td) / "out"
+            result = self._run(
+                out,
+                attachments,
+                files,
+                target="_doc_2",
+                course_id="course_2",
+                content_id="_doc_2",
+                context=context,
+                requests=requests,
+            )
+            self.assertEqual(result.exit_code, 0, result.output)
+            self.assertEqual((out / "slides.pdf").read_bytes(), b"COURSE-TWO")
+            self.assertIn(
+                "/learn/api/public/v1/courses/course_2/contents/_doc_2",
+                requests,
+            )
+            self.assertFalse(
+                any("_doc_1" in path for path in requests), requests
+            )
+
+    def test_same_course_still_resolves_cached_row_number(self):
+        attachments = [{"id": "att_1", "fileName": "slides.pdf"}]
+        files = {"att_1": b"SAME-COURSE"}
+        context = {
+            "course_id": "course_1",
+            "last_ls": [{"id": "_doc_1", "title": "Week 1", "type": ""}],
+        }
+        with tempfile.TemporaryDirectory() as td:
+            out = Path(td) / "out"
+            result = self._run(
+                out,
+                attachments,
+                files,
+                target="1",
+                course_id="course_1",
+                content_id="_doc_1",
+                context=context,
+            )
+            self.assertEqual(result.exit_code, 0, result.output)
+            self.assertEqual((out / "slides.pdf").read_bytes(), b"SAME-COURSE")
+
+    def test_same_course_still_resolves_cached_name(self):
+        attachments = [{"id": "att_1", "fileName": "slides.pdf"}]
+        files = {"att_1": b"SAME-COURSE"}
+        context = {
+            "course_id": "course_1",
+            "last_ls": [{"id": "_doc_1", "title": "Week 1", "type": ""}],
+        }
+        with tempfile.TemporaryDirectory() as td:
+            out = Path(td) / "out"
+            result = self._run(
+                out,
+                attachments,
+                files,
+                target="Week 1",
+                course_id="course_1",
+                content_id="_doc_1",
+                context=context,
+            )
+            self.assertEqual(result.exit_code, 0, result.output)
+            self.assertEqual((out / "slides.pdf").read_bytes(), b"SAME-COURSE")
 
 
 if __name__ == "__main__":
